@@ -34,7 +34,7 @@ Or open `game/index.html` directly from the files — it needs no server and no 
 - `game/index.html` — the page; `game/src/main.js` boots the loop.
 - `game/src/config.js` — tuning and panel geometry. `game/src/state.js` — the one state object. `game/src/world.js` — scenes, hotspots, exits. `game/src/actions.js` — what clicks do. `game/src/dialogue.js` — every word, including Tobin's memory. `game/src/puzzles.js` — the fuse box and the lens. `game/src/walk.js` — movement. `game/src/render.js` — all painting. `game/src/input.js` — mouse, keyboard and the cursor's labels. `game/src/audio.js` — generated sound. `game/src/shots.js` — screenshot staging, which plays the real game forward. `game/src/random.js` — deterministic ambient motion.
 - `main.ts` — hands the game in: copies `game/` and `screenshots/` to `/output` and writes `/output/dossier.json` with the vendored make.fun library.
-- `screenshots/` — four real renders of the game, staged by `?shot=jetty|cottage|lamp|win`.
+- `screenshots/` — four real renders of the game, staged by `?shot=cottage|jetty|lamp|win`.
 
 ## Verify it
 

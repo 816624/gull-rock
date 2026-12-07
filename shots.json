@@ -1,1 +1,1 @@
-[{"name":"1-cottage.jpg","query":"?shot=cottage"},{"name":"2-jetty.jpg","query":"?shot=jetty"},{"name":"3-lamp.jpg","query":"?shot=lamp"},{"name":"4-win.jpg","query":"?shot=win"}]
+{"shots":[{"file":"1-cottage.jpg","name":"cottage"},{"file":"2-jetty.jpg","name":"jetty"},{"file":"3-lamp.jpg","name":"lamp"},{"file":"4-win.jpg","name":"win"}]}
