@@ -1,86 +1,185 @@
-// Every word in the game, in one place. Tobin the ferryman remembers what
-// you have done: his lines change as flags are set, so talking to him twice
-// is never the same conversation twice.
-import { hasFlag } from './state.js';
+// Every word in the game, in one place. Tobin remembers what the night has done, so his
+// lines change as the story moves; everything else answers back with a line and a way on.
+// Wrong moves never end the night — they say why, and what to try instead.
 
-export const DIARY_PAGES = [
-  'Marlow’s diary — the last pages, in a careful hand:',
-  '“The lamp drinks a can of oil a night. Fill her before you strike a match, or you’ll burn the wick dry.”',
-  '“Fuses: red feeds the lamp, blue turns the lens, green sounds the foghorn. Red first, then blue, green last. Green before red and she blows — there’s a spare in the stair drawer.”',
-  '“The prisms turn sunwise. One notch, three notches, two — that’s the line the light wants. Crank her round once she’s lit.”',
-  '“If you’re reading this, I’ve gone to walk the rocks at low tide. Keep the light, Wren. The Meridian comes tonight.”',
+export const TOBIN_BEATS = [
+  {
+    who: 'Tobin the ferryman',
+    text: "Evening, keeper. Lamp's dark, Marlow's gone, and the Meridian's due at midnight. You're the apprentice, then? Best get moving — the rocks don't wait.",
+  },
+  {
+    who: 'Tobin the ferryman',
+    text: "That gull's been at my creel all week, thieving thing. It'd trade its own mother for a fish — and it's sitting on something brass, if your eyes are sharp.",
+  },
+  {
+    who: 'Tobin the ferryman',
+    text: "Brass key, eh? That'll be Marlow's cupboard key. Oil and matches in there, if the damp hasn't got them. Mind the stove — wet matches are no use to anyone.",
+  },
+  {
+    who: 'Tobin the ferryman',
+    text: "Lights on in the tower? Then there's hope yet. The prisms take Marlow's numbers — his diary has them, one, three, two — and then the crank.",
+  },
+  {
+    who: 'Tobin the ferryman',
+    text: "She's burning! Now line the prisms and crank her round. The Meridian's counting on you, keeper.",
+  },
 ];
 
-// Tobin's line depends on where the player is in the story.
-export function tobinLine(state) {
-  if (hasFlag(state, 'lampLit')) {
-    return '“There she burns! Look at her go — the Meridian will see that from twenty miles. You’ve got the makings of a keeper, Wren.”';
-  }
-  if (hasFlag(state, 'powerOn')) {
-    return '“Heard the lens motor hum from the jetty. You’re nearly there — oil her, light her, and crank her round. I’ll keep the boat ready.”';
-  }
-  if (hasFlag(state, 'keyTaken')) {
-    return '“Aye, the gull gave up her treasure. Marlow kept his oil in the cottage cupboard — and mind, the matches in there are damp as dishcloths. Warm them on the stove.”';
-  }
-  if (hasFlag(state, 'gotFish')) {
-    return '“The gull nests above the door, thieving magpie that she is. Wave that fish at her and she’ll trade you whatever she’s hoarding.”';
-  }
-  if (hasFlag(state, 'metTobin')) {
-    return '“The lamp’s been dark three nights, and the Meridian makes the rocks by midnight. Take a fish — the gull’s been stealing mine all week, and she owes me one.”';
-  }
-  return '“Wren! You made it before the weather turned. Marlow’s gone walkabout and the great lamp is dark — and the steamer Meridian makes the rocks by midnight. You’ll have to be the keeper tonight.”';
-}
-
 export const LINES = {
-  // Jetty
-  gullRefuses: 'The gull eyes you, head cocked, and shuffles closer to her nest. Something glints under her wing — but she is not moving for nothing.',
-  gullTrade: 'You hold out the fish. The gull snatches it, gulps it down in two bites, and hops aside with a satisfied croak. Under her wing: a small brass key.',
-  gullAfter: 'The gull is busy with the fish and ignores you entirely. Her nest is empty now.',
-  keyTaken: 'A small brass key, green with salt. It looks like it fits the cottage cupboard.',
-  rowboat: 'Your rowboat, tied fast and rocking. Tobin will row you home in the morning — if there is still a morning worth rowing home to.',
-  sea: 'Black water, white rocks, and somewhere out there the Meridian, steaming closer by the hour. The light has to burn tonight.',
-  lanternPost: 'The jetty lantern, unlit. Its glass is cracked and its oil is long gone — the great lamp is the one that matters.',
-  oilDrum: 'An empty oil drum, rusted through. Marlow must have carried the last of the oil inside.',
-  doorLocked: 'The cottage door is shut against the weather. It opens — it just needs a push.',
-  // Cottage
-  catFirst: 'Mackerel, the lighthouse cat, is asleep on Marlow’s diary, curled tight as a knot. She opens one eye. She is not moving for nothing.',
-  catPetted: 'You scratch behind Mackerel’s ear. She purrs like a small engine, stretches, and pads off to the stove. The diary is free.',
-  catAfter: 'Mackerel watches you from the stove, tail curled around her paws. She has done her part.',
-  diaryBlocked: 'The diary is under the cat. Mackerel does not look like she plans to move.',
-  cupboardLocked: 'Locked. The keyhole is brass, and small.',
-  cupboardOpen: 'The key turns. Inside: a full can of lamp oil, and a box of matches — soaked through, worse luck.',
-  cupboardAfter: 'The cupboard stands open and empty. Everything useful is in your satchel now.',
-  stoveDry: 'You set the damp matches on the warm stove. Steam curls up. Give them a moment.',
-  stoveDrying: 'The matches are still steaming on the stove. Not yet.',
-  stoveDryDone: 'The matches are dry and warm to the touch. You pocket them.',
-  stovePlain: 'The stove is banked low, but its top is still warm — warm enough to dry damp matches.',
-  table: 'A tin mug, a cold plate, and a chart of the rocks with Marlow’s crossings marked in pencil. He knew these waters by heart.',
-  cottageWindow: 'Rain needling the glass. Beyond it, nothing but dark water and the rocks waiting for a ship.',
-  // Stair
-  portrait: 'Marlow in his prime, oilskin and beard, one hand on the lamp room rail. Under the frame, in pencil: “Keep the light.”',
-  drawerEmpty: 'The stair drawer. Empty now — the spare fuse is in your satchel.',
-  drawer: 'The stair drawer. Inside, wrapped in cloth: a fat ceramic fuse, still good.',
-  fuseLocked: 'The fuse box. Three switches — red, blue, green — and a fuse socket, dark. The lamp room above is dead quiet.',
-  fuseBlown: 'A sharp crack, a smell of hot wire, and the box goes dead. The fuse has blown. Marlow’s diary said there was a spare in the stair drawer.',
-  fuseFixed: 'The spare fuse seats with a click. The box is live again — and you know the order now.',
-  fuseDone: 'The switches stand red, blue, green, and the box hums. Power is running up the tower.',
-  // Lamp room
-  lampNeedsOil: 'The great lamp, cold and dark. Her oil reservoir is empty — she needs a full can before any match is struck.',
-  lampNeedsMatches: 'The lamp is full of oil, but your matches are still damp. Warm them on the cottage stove first.',
-  lampNeedsPower: 'The lamp is oiled and your matches are dry — but the lens motor is dead. The fuse box on the stair has to be set right first.',
-  lampLit: 'The match catches. The wick takes, and the great lamp blooms — warm, gold, alive. Now the light needs a line to follow.',
-  lampAlreadyLit: 'The lamp burns steady and bright. Now the prisms, then the crank.',
-  prismLocked: 'The prism will not turn. Its motor is dead — no power is reaching the lamp room yet.',
-  prismTurn: 'The prism clicks round a notch. The light bends a little further toward the window.',
-  prismAligned: 'The prism clicks home. The beam runs true through it now.',
-  crankTooSoon: 'The crank turns, but nothing follows — the light has no line to the window yet. Oil her, light her, line up the prisms.',
-  crankWin: 'You crank the lens round, and the beam sweeps out across the black water — one long, gold arm of light, reaching for the Meridian.',
-  logbook: 'The lamp room logbook, open at tonight’s page. In Marlow’s hand: “Wren keeps the light tonight. She will.”',
-  lampWindow: 'The great window, salt-streaked, facing the sea. Once the beam is lined up, this is where it goes out.',
-  // Generic
-  nothing: 'Nothing to do there.',
-  useWrong: 'That does not work here.',
-  needKey: 'It is locked. It needs a key.',
-  needDryMatches: 'The matches are still damp. They need the warm stove.',
-  walkBlocked: 'Wren shakes her head — that way is not open yet.',
+  // The jetty.
+  creelFish: {
+    who: 'Wren',
+    text: 'You lift the lid: one silver fish, still cold from the creel. Tobin won\'t miss one — and the gull has been eyeing it all evening.',
+  },
+  creelEmpty: {
+    who: 'Wren',
+    text: 'The creel is empty now. Just damp straw and the smell of the sea.',
+  },
+  gullNoFish: {
+    who: 'The gull',
+    text: 'The gull snaps at your empty hands, rattles the brass key in its beak, and goes back to guarding it. It wants a fish. Nothing else will do.',
+  },
+  gullTrade: {
+    who: 'The gull',
+    text: 'The gull snatches the fish, drops the brass key at your feet, and is gone over the water before you can blink. A fair trade, by gull law.',
+  },
+  gullGone: {
+    who: 'Wren',
+    text: 'The post stands empty. The gull is out over the water, enjoying its fish.',
+  },
+  steamer: {
+    who: 'Wren',
+    text: 'The Meridian, out on the dark water, running without a light to steer by. Midnight, the rocks, and no lamp. Not if you can help it.',
+  },
+  lighthouseFar: {
+    who: 'Wren',
+    text: 'Gull Rock, standing in the sea with its lamp dark. It looks smaller from here than it does from inside it.',
+  },
+  rowboat: {
+    who: 'Wren',
+    text: "Tobin's rowboat, tied up tight. The creel beside it is where the fish are kept.",
+  },
+  // The cottage.
+  cupboardLocked: {
+    who: 'Wren',
+    text: 'Locked. The keyhole is brass, and old — the same brass as the key the gull was guarding.',
+  },
+  cupboardOpen: {
+    who: 'Wren',
+    text: 'The brass key turns. Inside: a tin of lamp oil, and a box of matches — soaked clean through. The oil will do. The matches need drying.',
+  },
+  cupboardEmpty: {
+    who: 'Wren',
+    text: 'The cupboard stands open. Oil tin gone, matches gone. Nothing left but dust and the smell of paraffin.',
+  },
+  diary: {
+    who: "Marlow's diary",
+    text: "Last page, in a shaking hand: 'Fuse box — red, then blue, then green. Prisms: one, three, two, sunwise. If the lamp won't light, the matches are damp. Dry them on the stove.'",
+  },
+  diaryAgain: {
+    who: "Marlow's diary",
+    text: "'Fuse box — red, then blue, then green. Prisms: one, three, two, sunwise.' The ink is smudged where his hand shook.",
+  },
+  stoveDryStart: {
+    who: 'Wren',
+    text: 'You lay the damp matches on the warm stove. They need a little while to dry — keep an eye on them.',
+  },
+  stoveDryDone: {
+    who: 'Wren',
+    text: 'The matches are dry. They\'ll strike now — carefully does it.',
+  },
+  stoveWarm: {
+    who: 'Wren',
+    text: 'The stove is warm. Good for drying things. Or hands. Mostly hands, on a night like this.',
+  },
+  cat: {
+    who: 'The cottage cat',
+    text: 'The cat allows exactly one stroke of its head, then returns to guarding the hearth with great seriousness.',
+  },
+  catAgain: {
+    who: 'The cottage cat',
+    text: 'The cat has decided you have had your one stroke. It does not negotiate.',
+  },
+  table: {
+    who: 'Wren',
+    text: "Marlow's table: a cold cup, a pencil worn to a stub, and his diary, open at the last page.",
+  },
+  // The stair.
+  drawerSpare: {
+    who: 'Wren',
+    text: 'A spare fuse, wrapped in oilcloth. Marlow thought of everything — except, apparently, staying.',
+  },
+  drawerEmpty: {
+    who: 'Wren',
+    text: 'The drawer is empty now, save for a coil of string and a button.',
+  },
+  stairWindow: {
+    who: 'Wren',
+    text: 'Through the stair window: the sea, the dark, and the Meridian\'s running lights, coming on.',
+  },
+  // The lamp room.
+  lampNoOil: {
+    who: 'Wren',
+    text: 'The great lamp is dry as a bone. It needs oil first — Marlow keeps a tin in the cottage cupboard.',
+  },
+  lampNeedsFlame: {
+    who: 'Wren',
+    text: 'The lamp is full of oil. Now it needs a flame — dry matches, and a steady hand.',
+  },
+  lampDamp: {
+    who: 'Wren',
+    text: "The matches hiss and die. They're soaked through — dry them on the cottage stove first.",
+  },
+  lampLit: {
+    who: 'Wren',
+    text: 'The match catches. The great lamp wakes, and the whole room turns gold.',
+  },
+  lampBurning: {
+    who: 'Wren',
+    text: 'The lamp burns steady and bright. Now the prisms, and then the crank.',
+  },
+  oilPoured: {
+    who: 'Wren',
+    text: 'You pour the oil in, slow and careful. The lamp drinks it down.',
+  },
+  prismsNoPower: {
+    who: 'Wren',
+    text: "The prisms won't turn. The mechanism is dead — the tower needs power first. The fuse box is on the wall.",
+  },
+  prismsAligned: {
+    who: 'Wren',
+    text: 'Click. Click. The prisms settle, and the beam lines up with the great window. One crank, and she\'s out to sea.',
+  },
+  crankTooSoon: {
+    who: 'Wren',
+    text: "The crank won't budge. The lamp must be lit and the prisms lined up first — then she'll turn.",
+  },
+  fuseBlown: {
+    who: 'Wren',
+    text: 'The fuse blows with a pop and a smell of burnt wire. The spare is in the stair drawer — Marlow always kept one there.',
+  },
+  fuseFixed: {
+    who: 'Wren',
+    text: 'The switches hold. Somewhere below, the tower hums awake — the prisms will turn now.',
+  },
+  fuseRefit: {
+    who: 'Wren',
+    text: 'You fit the spare fuse. The box is ready to try again — red, then blue, then green.',
+  },
+  fuseNoSpare: {
+    who: 'Wren',
+    text: 'The fuse is blown and you have no spare. Marlow kept one in the stair drawer.',
+  },
+  // Held-item misses: a line, and the night goes on.
+  wrongUse: {
+    who: 'Wren',
+    text: "That doesn't work here. Some things want doing in their own order — the diary knows it, if you've read it.",
+  },
+  lanternUse: {
+    who: 'Wren',
+    text: 'Your lantern. It keeps the dark off your boots, and that is enough work for one lantern.',
+  },
+  winTitle: 'The Light Is Lit',
+  winText:
+    'You crank the lens round, and the beam sweeps out across the water — and the Meridian answers with her horn, long and low. Gull Rock is lit. The rocks can wait another night.',
 };

@@ -1,6 +1,13 @@
-// Ambient motion, as a pure function of time: no random numbers anywhere in
-// the game, so the same clicks always play the same game and the same
-// screenshot staging always paints the same frame.
-export function waveAt(t, x) {
-  return Math.sin(t * 1.4 + x * 0.02) * 3 + Math.sin(t * 0.7 + x * 0.043) * 2;
+// A small seeded random number generator (mulberry32): the same seed gives the same
+// ambient motion — the gull's bob, the waves, the cat's tail — which is what makes the
+// screenshot scenes repeatable. Nothing in gameplay rolls dice: puzzles are solved, not won.
+
+export function createRandom(seed) {
+  let a = seed | 0;
+  return function random() {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }

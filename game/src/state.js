@@ -1,78 +1,76 @@
-// The game's state: one plain object, created fresh for every playthrough.
-// Nothing outside this file mutates it except through the helpers below, so
-// a headless test can read the whole game by reading one object.
-import { CLOCK_START_MINUTES } from './config.js';
+// The one state object: everything the game is, in one place, so a screenshot, a save or a
+// test can read it whole. Nothing here is wall-clock time: `steps` counts fixed 1/60 s
+// updates, so the same clicks always play out the same way.
 
-export const ITEMS = {
-  fish: { id: 'fish', name: 'Smoked fish', blurb: 'Tobins gift. The gull will want this.' },
-  'brass-key': { id: 'brass-key', name: 'Brass key', blurb: 'Small, green with salt. Fits the cupboard.' },
-  'oil-can': { id: 'oil-can', name: 'Oil can', blurb: 'Heavy with lamp oil. Smells of paraffin.' },
-  'matches-damp': { id: 'matches-damp', name: 'Damp matches', blurb: 'Soaked through. They will never catch like this.' },
-  'matches-dry': { id: 'matches-dry', name: 'Dry matches', blurb: 'Warm from the stove. Ready to strike.' },
-  diary: { id: 'diary', name: "Marlow's diary", blurb: 'Salt-stained pages, in a careful hand.' },
-  'spare-fuse': { id: 'spare-fuse', name: 'Spare fuse', blurb: 'A fat ceramic fuse, still good.' },
-};
+export const SCENES = ['jetty', 'cottage', 'stair', 'lamp'];
 
-export function createState() {
+/** A fresh night: Wren on the jetty at dusk, lamp dark, her own lantern in the satchel. */
+export function freshState() {
   return {
     scene: 'jetty',
-    // Wren, the apprentice keeper. x/y is the feet; tx/ty the walk target.
-    player: { x: 180, y: 560, tx: 180, ty: 560, walking: false, face: 1, bob: 0 },
-    inventory: [],
-    selected: null,
-    flags: {},
+    // Wren's walk: where she stands, where she is headed, and what she will do on arrival.
+    wren: { x: 170, targetX: 170, walking: false, facing: 1, queued: null },
+    // The satchel: item ids in order. Wren starts with her own lantern, so the strip is
+    // never empty and the night never leaves her without light.
+    inv: ['lantern'],
+    // The item in hand, or null. Click an item to take it in hand, click a scene thing to
+    // use it on, click the item again (or empty ground) to put it away.
+    held: null,
+    // The story, as flags. Nothing is hidden anywhere else.
+    flags: {
+      metTobin: false,
+      fishTaken: false,
+      gullTraded: false,
+      diaryRead: false,
+      cupboardOpen: false,
+      oilTaken: false,
+      matchesTaken: false,
+      matchesDrying: 0,
+      matchesDry: false,
+      catPetted: false,
+      spareFuseTaken: false,
+      fuseBlown: false,
+      fusePressed: [],
+      powerOn: false,
+      oilFilled: false,
+      lampLit: false,
+      prisms: [0, 0, 0],
+      prismsAligned: false,
+      won: false,
+    },
+    // The open dialogue line, or null: { who, text }.
     dialogue: null,
-    // Overlay panels: 'fuse' (the fuse box), 'diary' (Marlow's notes).
+    // The open panel, or null: 'fuse' or 'lens'.
     panel: null,
-    fuse: { thrown: [], blown: false },
-    prisms: [0, 0, 0],
-    // Ambient clock (seconds since the game started) and story clock.
-    time: 0,
-    minutes: CLOCK_START_MINUTES,
+    // Fixed-step count since the night began; ambient motion and the win time read this.
+    steps: 0,
+    // Clicks the night has taken; the win screen reports it.
     clicks: 0,
-    actions: 0,
-    won: false,
-    wonAt: null,
+    // Sound on or off; M flips it.
+    muted: false,
+    // The hovered hotspot's label, or null; the renderer paints it by the cursor.
     hover: null,
-    // What Wren will do when she finishes walking to it.
-    pending: null,
-    log: [],
+    // Cursor position in logical coordinates, for the hover label.
+    mouse: { x: 0, y: 0 },
   };
 }
 
-export function hasItem(state, id) {
-  return state.inventory.includes(id);
+/** The win time in whole seconds, from the step count. */
+export function winSeconds(state) {
+  return Math.floor(state.steps / 60);
 }
 
-export function giveItem(state, id) {
-  if (!state.inventory.includes(id)) state.inventory.push(id);
+/** Tobin's beat: which of his five lines he is on, from what the night has done. */
+export function tobinBeat(state) {
+  const f = state.flags;
+  if (f.lampLit) return 4;
+  if (f.powerOn) return 3;
+  if (f.gullTraded) return 2;
+  if (f.fishTaken) return 1;
+  return 0;
 }
 
-export function takeItem(state, id) {
-  const at = state.inventory.indexOf(id);
-  if (at !== -1) state.inventory.splice(at, 1);
-  if (state.selected === id) state.selected = null;
-}
-
-export function replaceItem(state, from, to) {
-  const at = state.inventory.indexOf(from);
-  if (at !== -1) state.inventory[at] = to;
-  else state.inventory.push(to);
-  if (state.selected === from) state.selected = to;
-}
-
-export function flag(state, name, value = true) {
-  state.flags[name] = value;
-}
-
-export function hasFlag(state, name) {
-  return Boolean(state.flags[name]);
-}
-
-export function say(state, speaker, text) {
-  state.dialogue = { speaker, text };
-}
-
-export function note(state, message) {
-  state.log.push({ t: Number(state.time.toFixed(2)), message });
+/** Has the night been won: lamp lit, prisms lined up, power on, crank turned. */
+export function isWon(state) {
+  return state.flags.won;
 }

@@ -1,45 +1,74 @@
-// The two puzzles, as pure logic over the state: the fuse box on the tower
-// stair and the lens prisms in the lamp room. Nothing here draws or talks;
-// actions.js calls these and turns the verdict into words.
-import { FUSE_ORDER, LENS_SOLUTION } from './config.js';
-import { hasFlag } from './state.js';
+// The two panels: the fuse box and the lens prisms. Each is a small state machine over the
+// flags, so the same rules run whether a player clicks or a screenshot stages them. Nothing
+// here touches the screen — actions.js opens the lines, render.js paints the panels.
 
-// Throw one fuse switch. Returns 'ok' (still in order), 'done' (power on),
-// 'blown' (wrong switch: the fuse is gone) or 'dead' (already blown).
-export function throwFuse(state, colour) {
-  if (state.fuse.blown) return 'dead';
-  if (state.fuse.thrown.includes(colour)) return 'ok';
-  const want = FUSE_ORDER[state.fuse.thrown.length];
-  if (colour !== want) {
-    state.fuse.blown = true;
+import { FUSE_ORDER, PRISM_TARGETS } from './config.js';
+
+/**
+ * Press a fuse switch. Returns what happened:
+ * 'pressed' the switch went in and the order so far is right,
+ * 'blown' the order broke and the fuse blew,
+ * 'done' the last switch completed the order and the tower has power,
+ * 'already' the tower already has power.
+ */
+export function pressFuse(state, color) {
+  const f = state.flags;
+  if (f.powerOn) return 'already';
+  if (f.fuseBlown) return 'blown';
+  f.fusePressed.push(color);
+  const at = f.fusePressed.length - 1;
+  if (FUSE_ORDER[at] !== color) {
+    f.fuseBlown = true;
+    f.fusePressed = [];
     return 'blown';
   }
-  state.fuse.thrown.push(colour);
-  if (state.fuse.thrown.length === FUSE_ORDER.length) return 'done';
-  return 'ok';
+  if (f.fusePressed.length === FUSE_ORDER.length) {
+    f.powerOn = true;
+    f.fusePressed = [];
+    return 'done';
+  }
+  return 'pressed';
 }
 
-// Fit the spare fuse: the box is live again and the switches reset.
-export function replaceFuse(state) {
-  state.fuse.blown = false;
-  state.fuse.thrown = [];
+/**
+ * Fit the spare fuse after a blow. Returns 'refit' when the spare was spent and the box is
+ * ready to try again, or 'no-spare' when there is none to fit.
+ */
+export function refitFuse(state) {
+  const f = state.flags;
+  if (!f.fuseBlown) return 'already';
+  if (!state.inv.includes('spareFuse')) return 'no-spare';
+  state.inv = state.inv.filter((item) => item !== 'spareFuse');
+  if (state.held === 'spareFuse') state.held = null;
+  f.fuseBlown = false;
+  f.fusePressed = [];
+  return 'refit';
 }
 
-// Turn one prism a quarter-turn sunwise. Returns 'aligned' when that prism
-// now sits on its solution angle, 'turned' when it moved but is not there
-// yet, or 'locked' when the lens motor has no power.
+/**
+ * Turn one prism a notch sunwise. Returns:
+ * 'no-power' the mechanism is dead until the fuse box is set right,
+ * 'turned' the prism moved but the line is not yet true,
+ * 'aligned' the last prism fell into place and the beam is lined up.
+ */
 export function turnPrism(state, index) {
-  if (!hasFlag(state, 'powerOn')) return 'locked';
-  state.prisms[index] = (state.prisms[index] + 1) % 4;
-  return state.prisms[index] === LENS_SOLUTION[index] ? 'aligned' : 'turned';
+  const f = state.flags;
+  if (f.prismsAligned) return 'aligned';
+  if (!f.powerOn) return 'no-power';
+  f.prisms[index] = (f.prisms[index] + 1) % 4;
+  const lined =
+    f.prisms[0] === PRISM_TARGETS[0] &&
+    f.prisms[1] === PRISM_TARGETS[1] &&
+    f.prisms[2] === PRISM_TARGETS[2];
+  if (lined) {
+    f.prismsAligned = true;
+    return 'aligned';
+  }
+  return 'turned';
 }
 
-// Is the light lined up from the lamp to the window?
-export function beamLinedUp(state) {
-  return state.prisms.every((angle, i) => angle === LENS_SOLUTION[i]);
-}
-
-// Can the crank finish the game? Lamp lit, prisms lined up, power on.
-export function canCrank(state) {
-  return hasFlag(state, 'lampLit') && beamLinedUp(state) && hasFlag(state, 'powerOn');
+/** The crank only turns when the lamp burns and the prisms are lined up. */
+export function crankReady(state) {
+  const f = state.flags;
+  return f.powerOn && f.lampLit && f.prismsAligned;
 }

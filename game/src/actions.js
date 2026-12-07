@@ -1,378 +1,339 @@
-// Actions: what happens when Wren is clicked somewhere. A click never does
-// its work at once when the target is far away — she walks there first, then
-// uses it — so walking and using answer a single click. Using an inventory
-// item on a hotspot is the same path with the item in hand.
-import { FUSE_ORDER, FUSE_PANEL } from './config.js';
-import { SCENES, hitAt } from './world.js';
-import { DIARY_PAGES, LINES, tobinLine } from './dialogue.js';
-import { beamLinedUp, canCrank, replaceFuse, throwFuse, turnPrism } from './puzzles.js';
-import { flag, giveItem, hasFlag, hasItem, note, replaceItem, say, takeItem } from './state.js';
-import { stepWalk, walkTo } from './walk.js';
+// What clicks do. A click never acts at once: Wren walks to the thing first, and the action
+// runs on arrival, so the game is played at her pace, not the mouse's. A held item changes
+// what a click means; a dialogue line or an open panel eats the click instead. Every action
+// answers with a line, a panel, or a change of scene — never silence.
 
-// The story clock advances one minute per thing Wren does.
-function tick(state) {
-  state.actions += 1;
-  state.minutes += 1;
+import { LINES, TOBIN_BEATS } from './dialogue.js';
+import { tobinBeat } from './state.js';
+import { hitAt, walkRange } from './world.js';
+import { pressFuse, refitFuse, turnPrism, crankReady } from './puzzles.js';
+import { DRY_SECONDS } from './config.js';
+
+/** Say a line: it stays until the player clicks again. */
+export function say(state, line) {
+  state.dialogue = { who: line.who, text: line.text };
 }
 
-function clockText(state) {
-  const h = Math.floor(state.minutes / 60) % 24;
-  const m = state.minutes % 60;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+/** Take an item into the satchel, if it is not already there. */
+export function take(state, item) {
+  if (!state.inv.includes(item)) state.inv.push(item);
 }
 
-export function timeLeft(state) {
-  return clockText(state);
+/** Spend an item out of the satchel (and out of the hand, if held). */
+export function spend(state, item) {
+  state.inv = state.inv.filter((i) => i !== item);
+  if (state.held === item) state.held = null;
 }
 
-// ---- the click pipeline -------------------------------------------------
-
-// A click at view coordinates. Returns 'dialogue' when it only dismissed a
-// line, 'panel' when it hit an open panel, 'walk' when Wren set off, or
-// 'used' when something happened at once (an item used from where she stood).
+/**
+ * The click the player (or a screenshot) makes, at logical coordinates. Returns what it did:
+ * 'dismiss' a line was closed, 'panel' a panel took it, 'walk' Wren set off, 'held' an
+ * inventory item was picked up or put away, 'none' the click landed on nothing doable.
+ */
 export function handleClick(state, x, y) {
   state.clicks += 1;
-  if (state.panel === 'fuse') return fusePanelClick(state, x, y);
-  if (state.panel === 'diary') {
-    state.panel = null;
-    note(state, 'Closed the diary.');
-    return 'panel';
-  }
+
+  // A line open: the click closes it and does nothing else. A panel open: the panel owns it.
   if (state.dialogue) {
     state.dialogue = null;
-    return 'dialogue';
+    return 'dismiss';
   }
+  if (state.panel === 'fuse') return handleFuseClick(state, x, y);
+  if (state.panel === 'lens') return handleLensClick(state, x, y);
+  if (state.flags.won) return 'none';
+
+  // The inventory strip: click an item to take it in hand, click it again to put it away.
+  const picked = pickInventory(state, x, y);
+  if (picked) return 'held';
+
+  // A thing in the scene: walk to it, then do it. Empty ground: just walk there.
   const hit = hitAt(state, x, y);
+  const range = walkRange(state);
   if (hit) {
-    // An inventory item in hand is used on the hotspot once Wren reaches it.
-    if (state.selected && hit.kind === 'hotspot') {
-      const item = state.selected;
-      walkTo(state.player, hit.at[0], hit.at[1]);
-      state.pending = { kind: 'use', item, id: hit.id };
-      return 'walk';
-    }
-    walkTo(state.player, hit.at[0], hit.at[1]);
-    state.pending = { kind: hit.kind, id: hit.id, target: hit.target };
+    state.wren.targetX = Math.max(range.min, Math.min(range.max, hit.walkX));
+    state.wren.queued = { kind: 'spot', id: hit.id, exit: hit.exit ?? null };
+    state.wren.walking = true;
     return 'walk';
   }
-  // Clicking empty floor with an item in hand puts the item away.
-  if (state.selected) {
-    state.selected = null;
-    return 'used';
-  }
-  // Plain floor: walk there. Clamp to the scene's walkable stretch.
-  const scene = SCENES[state.scene];
-  const cx = Math.min(scene.walk[1], Math.max(scene.walk[0], x));
-  walkTo(state.player, cx, scene.floorY);
-  state.pending = null;
+  state.wren.targetX = Math.max(range.min, Math.min(range.max, x));
+  state.wren.queued = null;
+  state.wren.walking = true;
   return 'walk';
 }
 
-// Advance the game one fixed step: the walk, the drying matches, the lamp.
-export function stepGame(state, dt) {
-  state.time += dt;
-  stepWalk(state.player, dt, () => {
-    const pending = state.pending;
-    state.pending = null;
-    if (!pending) return;
-    if (pending.kind === 'exit') changeScene(state, pending.target);
-    else if (pending.kind === 'use') useItemOn(state, pending.item, pending.id);
-    else resolveHotspot(state, pending.id);
-  });
-  // Damp matches on the warm stove dry on their own after a few seconds.
-  if (hasFlag(state, 'matchesDrying') && state.time >= state.flags.matchesDryAt) {
-    flag(state, 'matchesDrying', false);
-    replaceItem(state, 'matches-damp', 'matches-dry');
-    say(state, 'Wren', LINES.stoveDryDone);
-    note(state, 'Matches dried on the stove.');
+/** The inventory strip's boxes, in logical coordinates, matching render.js. */
+export function inventoryBoxes(state) {
+  const boxes = [];
+  let x = 1280 - 56 - state.inv.length * 92;
+  for (const item of state.inv) {
+    boxes.push({ item, x, y: 18, w: 80, h: 80 });
+    x += 92;
   }
+  return boxes;
 }
 
-function changeScene(state, target) {
-  state.scene = target;
-  const spawn = SCENES[target].spawn;
-  state.player.x = spawn.x;
-  state.player.y = spawn.y;
-  state.player.tx = spawn.x;
-  state.player.ty = spawn.y;
-  state.player.walking = false;
-  note(state, `Entered ${target}.`);
+/** Click an inventory box: hold the item, or put it away if it is already held. */
+function pickInventory(state, x, y) {
+  for (const box of inventoryBoxes(state)) {
+    if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) {
+      state.held = state.held === box.item ? null : box.item;
+      return true;
+    }
+  }
+  return false;
 }
 
-// ---- hotspots -----------------------------------------------------------
+/** Wren arrived: run what the walk was for. */
+export function arrive(state) {
+  const queued = state.wren.queued;
+  state.wren.queued = null;
+  if (!queued) return;
+  if (queued.exit) {
+    state.scene = queued.exit.to;
+    state.wren.x = queued.exit.atX;
+    state.wren.targetX = queued.exit.atX;
+    return;
+  }
+  doSpot(state, queued.id);
+}
 
-function resolveHotspot(state, id) {
-  tick(state);
-  switch (id) {
-    case 'tobin': {
-      if (!hasFlag(state, 'metTobin')) {
-        flag(state, 'metTobin');
-        giveItem(state, 'fish');
-        flag(state, 'gotFish');
-        note(state, 'Tobin gave Wren a smoked fish.');
-      }
-      say(state, 'Tobin', tobinLine(state));
+/** What a scene thing does when Wren reaches it. */
+function doSpot(state, id) {
+  const f = state.flags;
+  switch (state.scene + ':' + id) {
+    case 'jetty:tobin': {
+      f.metTobin = true;
+      say(state, TOBIN_BEATS[tobinBeat(state)]);
       return;
     }
-    case 'gull': {
-      if (hasFlag(state, 'gullFed')) {
-        say(state, 'Wren', LINES.gullAfter);
-        return;
-      }
-      say(state, 'Wren', LINES.gullRefuses);
-      return;
-    }
-    case 'rowboat': say(state, 'Wren', LINES.rowboat); return;
-    case 'sea': say(state, 'Wren', LINES.sea); return;
-    case 'lantern': say(state, 'Wren', LINES.lanternPost); return;
-    case 'drum': say(state, 'Wren', LINES.oilDrum); return;
-    case 'cat': {
-      if (!hasFlag(state, 'catPetted')) {
-        flag(state, 'catPetted');
-        say(state, 'Wren', LINES.catPetted);
-        note(state, 'Mackerel moved off the diary.');
+    case 'jetty:creel': {
+      if (f.fishTaken) {
+        say(state, LINES.creelEmpty);
       } else {
-        say(state, 'Wren', LINES.catAfter);
+        f.fishTaken = true;
+        take(state, 'fish');
+        say(state, LINES.creelFish);
       }
       return;
     }
-    case 'diary': {
-      if (!hasFlag(state, 'catPetted')) {
-        say(state, 'Wren', LINES.diaryBlocked);
-        return;
-      }
-      if (!hasFlag(state, 'diaryRead')) {
-        flag(state, 'diaryRead');
-        giveItem(state, 'diary');
-        note(state, 'Wren took Marlow’s diary.');
-      }
-      state.panel = 'diary';
-      return;
-    }
-    case 'cupboard': {
-      if (hasFlag(state, 'cupboardOpen')) {
-        say(state, 'Wren', LINES.cupboardAfter);
-        return;
-      }
-      say(state, 'Wren', LINES.cupboardLocked);
-      return;
-    }
-    case 'stove': {
-      if (hasItem(state, 'matches-damp') && !hasFlag(state, 'matchesDrying')) {
-        flag(state, 'matchesDrying');
-        state.flags.matchesDryAt = state.time + 3;
-        say(state, 'Wren', LINES.stoveDry);
-        note(state, 'Matches set on the stove to dry.');
-        return;
-      }
-      if (hasFlag(state, 'matchesDrying')) {
-        say(state, 'Wren', LINES.stoveDrying);
-        return;
-      }
-      say(state, 'Wren', LINES.stovePlain);
-      return;
-    }
-    case 'table': say(state, 'Wren', LINES.table); return;
-    case 'window': say(state, 'Wren', LINES.cottageWindow); return;
-    case 'portrait': say(state, 'Wren', LINES.portrait); return;
-    case 'drawer': {
-      if (hasFlag(state, 'spareFuseTaken')) {
-        say(state, 'Wren', LINES.drawerEmpty);
-        return;
-      }
-      flag(state, 'spareFuseTaken');
-      giveItem(state, 'spare-fuse');
-      say(state, 'Wren', LINES.drawer);
-      note(state, 'Wren took the spare fuse.');
-      return;
-    }
-    case 'stair-window': say(state, 'Wren', LINES.cottageWindow); return;
-    case 'fusebox': {
-      state.panel = 'fuse';
-      return;
-    }
-    case 'lamp': {
-      if (hasFlag(state, 'lampLit')) {
-        say(state, 'Wren', LINES.lampAlreadyLit);
-        return;
-      }
-      if (!hasFlag(state, 'lampOiled')) {
-        say(state, 'Wren', LINES.lampNeedsOil);
-        return;
-      }
-      if (!hasItem(state, 'matches-dry')) {
-        say(state, 'Wren', hasItem(state, 'matches-damp') ? LINES.needDryMatches : LINES.lampNeedsMatches);
-        return;
-      }
-      takeItem(state, 'matches-dry');
-      flag(state, 'lampLit');
-      say(state, 'Wren', LINES.lampLit);
-      note(state, 'The great lamp is lit.');
-      return;
-    }
-    case 'prism0':
-    case 'prism1':
-    case 'prism2': {
-      const index = Number(id.slice(-1));
-      const verdict = turnPrism(state, index);
-      if (verdict === 'locked') say(state, 'Wren', LINES.prismLocked);
-      else if (verdict === 'aligned') say(state, 'Wren', LINES.prismAligned);
-      else say(state, 'Wren', LINES.prismTurn);
-      note(state, `Prism ${index + 1} turned to ${state.prisms[index]}.`);
-      return;
-    }
-    case 'crank': {
-      if (canCrank(state)) {
-        state.won = true;
-        state.wonAt = state.time;
-        say(state, 'Wren', LINES.crankWin);
-        note(state, 'The beam is out. The Meridian is safe. Wren won.');
+    case 'jetty:gull': {
+      if (f.gullTraded) {
+        say(state, LINES.gullGone);
+      } else if (state.held === 'fish') {
+        spend(state, 'fish');
+        f.gullTraded = true;
+        take(state, 'brassKey');
+        say(state, LINES.gullTrade);
       } else {
-        say(state, 'Wren', LINES.crankTooSoon);
+        say(state, LINES.gullNoFish);
       }
       return;
     }
-    case 'logbook': say(state, 'Wren', LINES.logbook); return;
-    case 'lamp-window': say(state, 'Wren', LINES.lampWindow); return;
-    default:
-      say(state, 'Wren', LINES.nothing);
+    case 'jetty:rowboat': {
+      say(state, LINES.rowboat);
+      return;
+    }
+    case 'jetty:steamer': {
+      say(state, LINES.steamer);
+      return;
+    }
+    case 'jetty:lighthouseFar': {
+      say(state, LINES.lighthouseFar);
+      return;
+    }
+    case 'cottage:cupboard': {
+      if (f.cupboardOpen) {
+        say(state, LINES.cupboardEmpty);
+      } else if (state.held === 'brassKey') {
+        spend(state, 'brassKey');
+        f.cupboardOpen = true;
+        f.oilTaken = true;
+        f.matchesTaken = true;
+        take(state, 'lampOil');
+        take(state, 'dampMatches');
+        say(state, LINES.cupboardOpen);
+      } else {
+        say(state, LINES.cupboardLocked);
+      }
+      return;
+    }
+    case 'cottage:diary': {
+      say(state, f.diaryRead ? LINES.diaryAgain : LINES.diary);
+      f.diaryRead = true;
+      return;
+    }
+    case 'cottage:table': {
+      say(state, LINES.table);
+      return;
+    }
+    case 'cottage:stove': {
+      if (state.held === 'dampMatches' && !f.matchesDry && f.matchesDrying <= 0) {
+        f.matchesDrying = DRY_SECONDS;
+        say(state, LINES.stoveDryStart);
+      } else {
+        say(state, LINES.stoveWarm);
+      }
+      return;
+    }
+    case 'cottage:cat': {
+      if (f.catPetted) say(state, LINES.catAgain);
+      else {
+        f.catPetted = true;
+        say(state, LINES.cat);
+      }
+      return;
+    }
+    case 'stair:drawer': {
+      if (f.spareFuseTaken) {
+        say(state, LINES.drawerEmpty);
+      } else {
+        f.spareFuseTaken = true;
+        take(state, 'spareFuse');
+        say(state, LINES.drawerSpare);
+      }
+      return;
+    }
+    case 'stair:stairWindow': {
+      say(state, LINES.stairWindow);
+      return;
+    }
+    case 'lamp:fusebox': {
+      if (f.powerOn) {
+        say(state, LINES.fuseFixed);
+      } else if (f.fuseBlown) {
+        const result = refitFuse(state);
+        if (result === 'refit') {
+          // The spare is in: the box opens again, switches ready, no line — the panel
+          // itself says what happened, and a line here would eat the next click.
+          state.panel = 'fuse';
+        } else {
+          say(state, LINES.fuseNoSpare);
+        }
+      } else {
+        state.panel = 'fuse';
+      }
+      return;
+    }
+    case 'lamp:lamp': {
+      if (f.lampLit) {
+        say(state, LINES.lampBurning);
+      } else if (!f.oilFilled) {
+        if (state.held === 'lampOil') {
+          spend(state, 'lampOil');
+          f.oilFilled = true;
+          say(state, LINES.oilPoured);
+        } else {
+          say(state, LINES.lampNoOil);
+        }
+      } else if (state.held === 'dryMatches') {
+        spend(state, 'dryMatches');
+        f.lampLit = true;
+        say(state, LINES.lampLit);
+      } else if (state.held === 'dampMatches') {
+        say(state, LINES.lampDamp);
+      } else {
+        say(state, LINES.lampNeedsFlame);
+      }
+      return;
+    }
+    case 'lamp:prism1':
+    case 'lamp:prism2':
+    case 'lamp:prism3': {
+      if (!f.powerOn) {
+        say(state, LINES.prismsNoPower);
+      } else {
+        state.panel = 'lens';
+      }
+      return;
+    }
+    case 'lamp:crank': {
+      if (crankReady(state)) {
+        f.won = true;
+      } else {
+        say(state, LINES.crankTooSoon);
+      }
+      return;
+    }
+    default: {
+      if (state.held === 'lantern') say(state, LINES.lanternUse);
+      else if (state.held) say(state, LINES.wrongUse);
+    }
   }
 }
 
-// ---- using an inventory item on a hotspot -------------------------------
-
-export function useItemOn(state, itemId, hotspotId) {
-  tick(state);
-  state.selected = null;
-  switch (`${itemId}|${hotspotId}`) {
-    case 'fish|gull': {
-      if (hasFlag(state, 'gullFed')) {
-        say(state, 'Wren', LINES.gullAfter);
-        return;
-      }
-      takeItem(state, 'fish');
-      flag(state, 'gullFed');
-      giveItem(state, 'brass-key');
-      say(state, 'Wren', LINES.gullTrade);
-      note(state, 'The gull traded a brass key for the fish.');
-      return;
-    }
-    case 'brass-key|cupboard': {
-      if (hasFlag(state, 'cupboardOpen')) {
-        say(state, 'Wren', LINES.cupboardAfter);
-        return;
-      }
-      flag(state, 'cupboardOpen');
-      takeItem(state, 'brass-key');
-      giveItem(state, 'oil-can');
-      giveItem(state, 'matches-damp');
-      say(state, 'Wren', LINES.cupboardOpen);
-      note(state, 'Cupboard opened: oil can and damp matches taken.');
-      return;
-    }
-    case 'oil-can|lamp': {
-      if (hasFlag(state, 'lampOiled')) {
-        say(state, 'Wren', LINES.lampAlreadyLit);
-        return;
-      }
-      flag(state, 'lampOiled');
-      takeItem(state, 'oil-can');
-      say(state, 'Wren', 'You pour the oil in, slow and steady. The reservoir is full.');
-      note(state, 'Lamp oiled.');
-      return;
-    }
-    case 'spare-fuse|fusebox': {
-      if (!state.fuse.blown) {
-        say(state, 'Wren', 'The fuse in the box is fine. This one is a spare — keep it.');
-        return;
-      }
-      takeItem(state, 'spare-fuse');
-      replaceFuse(state);
-      say(state, 'Wren', LINES.fuseFixed);
-      note(state, 'Spare fuse fitted.');
-      return;
-    }
-    case 'matches-dry|lamp': {
-      // Striking a dry match on the lamp is the same as clicking the lamp.
-      resolveHotspot(state, 'lamp');
-      return;
-    }
-    case 'matches-damp|lamp': {
-      say(state, 'Wren', LINES.needDryMatches);
-      return;
-    }
-    case 'matches-damp|stove': {
-      // Same as clicking the stove while carrying them.
-      resolveHotspot(state, 'stove');
-      return;
-    }
-    default:
-      say(state, 'Wren', LINES.useWrong);
-  }
+/** The fuse box panel: three switches and a close button, in logical coordinates. */
+export function fusePanelBoxes() {
+  return {
+    red: { x: 470, y: 330, w: 110, h: 110 },
+    blue: { x: 585, y: 330, w: 110, h: 110 },
+    green: { x: 700, y: 330, w: 110, h: 110 },
+    close: { x: 560, y: 500, w: 160, h: 56 },
+  };
 }
 
-// ---- the fuse box panel ---------------------------------------------------
-
-function fusePanelClick(state, x, y) {
-  const close = FUSE_PANEL.close;
-  if (x >= close.x && x <= close.x + close.w && y >= close.y && y <= close.y + close.h) {
-    state.panel = null;
-    return 'panel';
-  }
-  for (const sw of FUSE_PANEL.switches) {
-    if (x >= sw.x && x <= sw.x + sw.w && y >= sw.y && y <= sw.y + sw.h) {
-      const verdict = throwFuse(state, sw.colour);
-      tick(state);
-      if (verdict === 'blown') {
-        say(state, 'Wren', LINES.fuseBlown);
-        note(state, `Fuse blown on ${sw.colour}.`);
-      } else if (verdict === 'done') {
-        flag(state, 'powerOn');
+/** A click inside the fuse box panel. */
+function handleFuseClick(state, x, y) {
+  const boxes = fusePanelBoxes();
+  for (const color of ['red', 'blue', 'green']) {
+    const b = boxes[color];
+    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
+      const result = pressFuse(state, color);
+      if (result === 'done') {
         state.panel = null;
-        say(state, 'Wren', LINES.fuseDone);
-        note(state, 'Power on: red, blue, green.');
-      } else if (verdict === 'dead') {
-        say(state, 'Wren', 'The box is dead. The fuse has blown — fit the spare first.');
-      } else {
-        say(state, 'Wren', `The ${sw.colour} switch clunks over. The box hums a little louder.`);
+        say(state, LINES.fuseFixed);
+      } else if (result === 'blown') {
+        state.panel = null;
+        say(state, LINES.fuseBlown);
       }
       return 'panel';
     }
   }
+  const c = boxes.close;
+  if (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h) {
+    state.panel = null;
+    return 'panel';
+  }
   return 'panel';
 }
 
-// ---- misc -----------------------------------------------------------------
-
-export function diaryText() {
-  return DIARY_PAGES;
+/** The lens panel: three prisms and a close button, in logical coordinates. */
+export function lensPanelBoxes() {
+  return {
+    prisms: [
+      { x: 440, y: 300, w: 120, h: 160 },
+      { x: 580, y: 280, w: 120, h: 160 },
+      { x: 720, y: 300, w: 120, h: 160 },
+    ],
+    close: { x: 560, y: 520, w: 160, h: 56 },
+  };
 }
 
-export function fuseOrderHint() {
-  return FUSE_ORDER.join(' → ');
+/** A click inside the lens panel. */
+function handleLensClick(state, x, y) {
+  const boxes = lensPanelBoxes();
+  for (let i = 0; i < 3; i += 1) {
+    const b = boxes.prisms[i];
+    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
+      const result = turnPrism(state, i);
+      if (result === 'aligned') {
+        state.panel = null;
+        say(state, LINES.prismsAligned);
+      } else if (result === 'no-power') {
+        state.panel = null;
+        say(state, LINES.prismsNoPower);
+      }
+      return 'panel';
+    }
+  }
+  const c = boxes.close;
+  if (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h) {
+    state.panel = null;
+    return 'panel';
+  }
+  return 'panel';
 }
 
-export function restart(state) {
-  const fresh = state;
-  const keepLog = fresh.log;
-  Object.assign(fresh, {
-    scene: 'jetty',
-    player: { x: 180, y: 560, tx: 180, ty: 560, walking: false, face: 1, bob: 0 },
-    inventory: [],
-    selected: null,
-    flags: {},
-    dialogue: null,
-    panel: null,
-    fuse: { thrown: [], blown: false },
-    prisms: [0, 0, 0],
-    time: 0,
-    minutes: 21 * 60 + 47,
-    clicks: 0,
-    actions: 0,
-    won: false,
-    wonAt: null,
-    hover: null,
-    pending: null,
-    log: keepLog,
-  });
+/** The win overlay's button, in logical coordinates: play the night again. */
+export function winButtonBox() {
+  return { x: 540, y: 560, w: 200, h: 60 };
 }

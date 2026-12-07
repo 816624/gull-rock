@@ -1,136 +1,160 @@
-// Screenshot staging: each shot plays the real game forward from a fresh
-// world, through the same clicks a player makes, until the frame is one a
-// real playthrough reaches. No state is set by hand and no pixels are
-// faked: the same seed always gives the same frame.
-import { handleClick, stepGame } from './actions.js';
-import { clickAt, clickInventory } from './input.js';
+// The screenshot scenes behind ?shot=jetty|cottage|lamp|win. Each one plays the real game
+// forward from a fresh night — real clicks through the same handleClick the player uses,
+// real walks, real puzzle rules — so the frame is what a played night really looks like,
+// and the same seed always gives the same frame. The cover is the cottage: a painted room,
+// a dialogue line, and a satchel with three objects in it.
 
-const STEP = 1 / 60;
+import { LINES } from './dialogue.js';
 
-// Step the simulation until Wren is standing still with nothing pending.
-function settle(state, maxSeconds = 40) {
-  let steps = 0;
-  const max = Math.ceil(maxSeconds / STEP);
-  while (steps < max) {
-    stepGame(state, STEP);
-    steps += 1;
-    if (!state.player.walking && !state.pending) break;
+/** Step the world until `ready()` is true, or `maxSteps` pass; returns whether it readied. */
+function settle(api, ready, maxSteps) {
+  for (let i = 0; i < maxSteps; i += 1) {
+    if (ready()) return true;
+    api.step(1);
   }
-  return steps * STEP;
+  return ready();
 }
 
-// Dismiss any open dialogue line (a click on the floor where Wren stands
-// does nothing else once the line is gone).
-function dismiss(state) {
-  let guard = 0;
-  while (state.dialogue && guard < 5) {
-    clickAt(state, state.player.x, state.player.y);
-    guard += 1;
-  }
+/** Click, then settle until the night is at rest: no walk, no open line, no open panel. */
+function clickRest(api, x, y) {
+  api.click(x, y);
+  return settle(
+    api,
+    () => !api.state.wren.walking && !api.state.dialogue && !api.state.panel,
+    1500,
+  );
 }
 
-// Click a hotspot and wait for Wren to walk there and use it.
-function use(state, x, y) {
-  dismiss(state);
-  clickAt(state, x, y);
-  settle(state);
-  dismiss(state);
+/** Click, then settle until a dialogue line is open (or the night rests without one). */
+function clickLine(api, x, y) {
+  api.click(x, y);
+  return settle(api, () => !!api.state.dialogue || (!api.state.wren.walking && !api.state.panel), 1500);
 }
 
-// Like use(), but the line it opens stays on screen — for the shot that
-// wants a dialogue line in the frame.
-function useKeep(state, x, y) {
-  dismiss(state);
-  clickAt(state, x, y);
-  settle(state);
+/** Click to dismiss whatever line is open. */
+function dismiss(api) {
+  if (!api.state.dialogue) return true;
+  api.click(640, 740);
+  return settle(api, () => !api.state.dialogue, 30);
 }
 
-// Click an inventory slot, then a hotspot, and wait.
-function useItem(state, index, x, y) {
-  dismiss(state);
-  clickInventory(state, index);
-  clickAt(state, x, y);
-  settle(state);
-  dismiss(state);
+/** Click, then settle until a panel is open. */
+function clickPanel(api, x, y) {
+  api.click(x, y);
+  return settle(api, () => !!api.state.panel, 1500);
 }
 
-// Let game time pass (the stove drying the matches, the beam sweeping).
-function wait(state, seconds) {
-  let steps = Math.ceil(seconds / STEP);
-  while (steps > 0) {
-    stepGame(state, STEP);
-    steps -= 1;
-  }
-  dismiss(state);
+/** The centre of an inventory box by item id, for holding an item. */
+function itemAt(api, item) {
+  const boxes = api.inventoryBoxes();
+  const box = boxes.find((b) => b.item === item);
+  if (!box) throw new Error('no such item in the satchel: ' + item);
+  return { x: box.x + box.w / 2, y: box.y + box.h / 2 };
 }
 
-// The opening: Tobin, the fish, the gull's trade, the cottage, the cat and
-// the diary, the cupboard's oil and damp matches.
-function playOpening(state) {
-  use(state, 900, 500); // Talk to Tobin; he gives you a fish.
-  useItem(state, 0, 185, 300); // Offer the fish to the gull.
-  use(state, 1245, 470); // Into the cottage.
-  use(state, 700, 420); // Pet Mackerel; she leaves the diary.
-  use(state, 725, 430); // Read Marlow's diary.
-  if (state.panel === 'diary') clickAt(state, 640, 100);
-  useItem(state, 0, 215, 400); // Unlock the cupboard with the brass key.
+/** Hold an item from the satchel. */
+function hold(api, item) {
+  const at = itemAt(api, item);
+  api.click(at.x, at.y);
+  return settle(api, () => api.state.held === item, 30);
 }
 
-// From the opening: dry the matches, take the spare fuse, set the fuses,
-// and reach the lamp room with oil, dry matches and a diary.
-function playToLampRoom(state) {
-  playOpening(state);
-  // After the opening the satchel holds [diary, oil-can, matches-damp].
-  useItem(state, 2, 1065, 470); // Damp matches onto the warm stove.
-  wait(state, 3.5); // They dry on their own.
-  use(state, 1245, 470); // Up the tower stair.
-  use(state, 665, 445); // Take the spare fuse from the drawer.
-  use(state, 345, 295); // Open the fuse box.
-  clickAt(state, 500, 355); // Red first.
-  clickAt(state, 640, 355); // Then blue.
-  clickAt(state, 780, 355); // Green last: power on.
-  settle(state);
-  dismiss(state);
-  use(state, 1245, 470); // Up to the lamp room.
+/** The opening moves every shot shares: fish from the creel, trade with the gull. */
+function opening(api) {
+  clickLine(api, 640, 600); // the creel: take the fish
+  dismiss(api);
+  hold(api, 'fish');
+  clickLine(api, 430, 460); // the gull: trade the fish for the brass key
+  dismiss(api);
 }
 
-// Stage one named shot and return the screen to draw over it.
-export function stageShot(name, state) {
-  if (name === 'jetty') {
-    use(state, 900, 500);
-    useKeep(state, 900, 500); // Talk again: his second line, while the fish sits in the satchel.
-    return 'play';
-  }
+/** Walk through an exit at (x, y) and settle in the next scene. */
+function walkExit(api, x, y, scene) {
+  api.click(x, y);
+  return settle(api, () => api.state.scene === scene && !api.state.wren.walking, 1500);
+}
+
+/** The cover: cupboard opened with the brass key, the line left open, Wren at the cupboard. */
+function cottageCover(api) {
+  opening(api);
+  walkExit(api, 1230, 550, 'cottage');
+  hold(api, 'brassKey');
+  clickLine(api, 1060, 510); // the cupboard: oil and damp matches, line left open
+}
+
+/** The cottage prefix: cupboard opened with the brass key, diary read. */
+function cottagePrefix(api) {
+  cottageCover(api);
+  dismiss(api);
+  clickLine(api, 640, 500); // the diary: the order and the numbers
+  dismiss(api);
+}
+
+/** The lamp prefix: matches dried on the stove, spare fuse from the drawer. */
+function lampPrefix(api) {
+  cottagePrefix(api);
+  hold(api, 'dampMatches');
+  clickLine(api, 205, 540); // the stove: the matches go on to dry
+  dismiss(api);
+  settle(api, () => api.state.flags.matchesDry, 400); // three seconds on the stove
+  dismiss(api);
+  walkExit(api, 1210, 550, 'stair');
+  clickLine(api, 315, 565); // the drawer: the spare fuse
+  dismiss(api);
+  walkExit(api, 1210, 550, 'lamp');
+}
+
+/** The tower lit: fuse box set right, oil poured, lamp lit, prisms lined up. */
+function lightTheTower(api) {
+  lampPrefix(api);
+  clickPanel(api, 195, 425); // the fuse box
+  api.click(525, 385); // red
+  api.step(5);
+  api.click(640, 385); // blue
+  api.step(5);
+  clickLine(api, 755, 385); // green: power on, line opens
+  dismiss(api);
+  hold(api, 'lampOil');
+  clickLine(api, 640, 470); // the lamp: pour the oil in
+  dismiss(api);
+  hold(api, 'dryMatches');
+  clickLine(api, 640, 470); // the lamp: strike the match
+  dismiss(api);
+  clickPanel(api, 505, 295); // the prisms
+  api.click(500, 380); // first prism: one notch
+  api.step(5);
+  api.click(640, 360); // second prism: three notches
+  api.step(5);
+  api.click(640, 360);
+  api.step(5);
+  api.click(640, 360);
+  api.step(5);
+  api.click(780, 380); // third prism: two notches
+  api.step(5);
+  clickLine(api, 780, 380); // aligned: the line opens
+}
+
+/**
+ * Set the night to the named scene (jetty, cottage, lamp or win; any other name is jetty)
+ * and return the screen to draw over it.
+ */
+export function stageShot(name, api) {
+  api.reset();
   if (name === 'cottage') {
-    playOpening(state);
-    useKeep(state, 690, 470); // The kitchen table, diary line on screen.
-    return 'play';
+    cottageCover(api);
+  } else if (name === 'lamp') {
+    lightTheTower(api);
+  } else if (name === 'win') {
+    lightTheTower(api);
+    dismiss(api);
+    api.click(1070, 560); // the crank
+    settle(api, () => api.state.flags.won, 1500);
+  } else {
+    opening(api);
+    clickLine(api, 890, 550); // Tobin, his second beat, left open
   }
-  if (name === 'lamp') {
-    playToLampRoom(state);
-    // The satchel now holds [diary, oil-can, matches-dry, spare-fuse].
-    useItem(state, 1, 430, 320); // Pour the oil into the great lamp.
-    useItem(state, 1, 430, 320); // Strike a dry match: the lamp burns.
-    useKeep(state, 645, 365); // Turn the first prism onto its line.
-    return 'play';
-  }
-  if (name === 'win') {
-    playToLampRoom(state);
-    useItem(state, 1, 430, 320);
-    useItem(state, 1, 430, 320);
-    use(state, 645, 365);
-    use(state, 845, 315);
-    use(state, 845, 315);
-    use(state, 845, 315); // Second prism: three notches.
-    use(state, 1035, 345);
-    use(state, 1035, 345); // Third prism: two notches.
-    use(state, 235, 500); // Crank the lens round.
-    wait(state, 1.5); // Let the beam sweep.
-    return 'play';
-  }
-  return 'title';
+  return { screen: 'play' };
 }
 
-export function shotNames() {
-  return ['jetty', 'cottage', 'lamp', 'win'];
-}
+/** The shot names the game offers, in dossier order: the cover first. */
+export const SHOT_NAMES = ['cottage', 'jetty', 'lamp', 'win'];

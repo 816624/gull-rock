@@ -1,66 +1,63 @@
-// Sound: small WebAudio blips, generated, no files and no network. The
-// context is created on the first user gesture (browsers forbid sound
-// before one), and every effect is a short oscillator phrase. M mutes.
-let ctx = null;
-let muted = false;
+// Generated sound: short WebAudio bleeps, no files and no network. A click blips, a line
+// murmurs, a solved puzzle chimes, a wrong move thuds. M mutes; the context is made lazily
+// on the first sound, so a quiet page load stays quiet.
 
-function audio() {
-  if (ctx) return ctx;
-  try {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    ctx = new AC();
-  } catch {
-    ctx = null;
+export function createAudio() {
+  let context = null;
+
+  function ensure() {
+    if (context) return context;
+    try {
+      const AudioContext = window.AudioContext ?? window.webkitAudioContext;
+      if (!AudioContext) return null;
+      context = new AudioContext();
+    } catch {
+      return null;
+    }
+    return context;
   }
-  return ctx;
-}
 
-export function unlockAudio() {
-  const ac = audio();
-  if (ac && ac.state === 'suspended') ac.resume().catch(() => {});
-}
+  /** One note: a sine blip from `from` Hz to `to` Hz over `seconds`. */
+  function blip(from, to, seconds, gainValue) {
+    const ac = ensure();
+    if (!ac || ac.state === 'suspended') return;
+    try {
+      if (ac.state === 'suspended') void ac.resume();
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(from, ac.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(1, to), ac.currentTime + seconds);
+      gain.gain.setValueAtTime(gainValue, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + seconds);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start();
+      osc.stop(ac.currentTime + seconds);
+    } catch {
+      // Sound is garnish: a failure here never stops the game.
+    }
+  }
 
-export function toggleMute() {
-  muted = !muted;
-  return muted;
+  return {
+    click() {
+      blip(660, 520, 0.07, 0.08);
+    },
+    talk() {
+      blip(420, 560, 0.12, 0.06);
+    },
+    good() {
+      blip(523, 523, 0.12, 0.09);
+      setTimeout(() => blip(659, 659, 0.12, 0.09), 110);
+      setTimeout(() => blip(784, 784, 0.2, 0.09), 220);
+    },
+    bad() {
+      blip(220, 140, 0.18, 0.09);
+    },
+    win() {
+      [523, 659, 784, 1047].forEach((note, i) => {
+        setTimeout(() => blip(note, note, 0.25, 0.1), i * 140);
+      });
+    },
+  };
 }
-
-export function isMuted() {
-  return muted;
-}
-
-function blip(freq, dur, type = 'sine', gain = 0.08, when = 0) {
-  if (muted) return;
-  const ac = audio();
-  if (!ac) return;
-  const t = ac.currentTime + when;
-  const osc = ac.createOscillator();
-  const g = ac.createGain();
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, t);
-  g.gain.setValueAtTime(gain, t);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  osc.connect(g).connect(ac.destination);
-  osc.start(t);
-  osc.stop(t + dur + 0.02);
-}
-
-export const sfx = {
-  click() { blip(660, 0.06, 'triangle', 0.05); },
-  step() { blip(180, 0.05, 'sine', 0.03); },
-  pickup() { blip(520, 0.09, 'sine', 0.07); blip(780, 0.12, 'sine', 0.07, 0.08); },
-  talk() { blip(440, 0.08, 'triangle', 0.05); blip(550, 0.08, 'triangle', 0.05, 0.09); },
-  gull() { blip(1180, 0.12, 'sawtooth', 0.04); blip(900, 0.14, 'sawtooth', 0.04, 0.12); },
-  clunk() { blip(140, 0.12, 'square', 0.06); },
-  fuseBlown() { blip(220, 0.25, 'sawtooth', 0.08); blip(110, 0.35, 'sawtooth', 0.08, 0.05); },
-  powerOn() { blip(330, 0.12, 'sine', 0.07); blip(495, 0.12, 'sine', 0.07, 0.1); blip(660, 0.2, 'sine', 0.07, 0.2); },
-  prism() { blip(880, 0.07, 'triangle', 0.06); },
-  lampLit() {
-    blip(392, 0.15, 'sine', 0.07);
-    blip(523, 0.15, 'sine', 0.07, 0.12);
-    blip(659, 0.3, 'sine', 0.07, 0.24);
-  },
-  win() {
-    [523, 659, 784, 1047].forEach((f, i) => blip(f, 0.35, 'sine', 0.08, i * 0.16));
-  },
-};

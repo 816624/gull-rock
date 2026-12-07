@@ -1,92 +1,104 @@
-// Boot and the one loop: input is read every frame, the world advances in
-// fixed 1/60 s steps, and the renderer paints what is there. The game moves
-// between two screens — title and play — with the win as an overlay on play.
+// Boot and the one loop: clicks are read every frame, the world advances in fixed 1/60 s
+// steps (several in a slow frame, none in a fast one), and the renderer paints what is
+// there. The night moves between four scenes, and the lamp room ends it.
 //
-// ?shot=jetty|cottage|lamp|win stages that scene instead of running the loop,
-// paints it twice and sets window.__shotReady for a screenshot. The staging
-// plays the real game forward, so the frame is what a real playthrough
-// reaches. The game itself takes no real randomness: the same clicks always
-// play the same game.
-import { VIEW } from './config.js';
-import { createState } from './state.js';
-import { stepGame, restart } from './actions.js';
-import { clickAt, clickInventory, createInput } from './input.js';
-import { createRenderer } from './render.js';
-import { stageShot } from './shots.js';
-import { unlockAudio } from './audio.js';
+// ?seed=N fixes the ambient motion. ?shot=cottage|jetty|lamp|win (with &seed=N) stages that
+// scene instead of running the loop, paints it twice and sets window.__shotReady, so a
+// screenshot is a real frame of a real played night.
 
-const STEP = 1 / 60;
+import { STEP } from './config.js';
+import { createRandom } from './random.js';
+import { freshState } from './state.js';
+import { createRenderer } from './render.js';
+import { createInput } from './input.js';
+import { createAudio } from './audio.js';
+import { handleClick, say, take, spend, inventoryBoxes, winButtonBox } from './actions.js';
+import { stepWalk } from './walk.js';
+import { stageShot } from './shots.js';
+import { LINES } from './dialogue.js';
+
+/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped. */
 const MAX_FRAME = 0.25;
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
+const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
+const seed = Number.isInteger(seedParam) ? seedParam : 20261207;
 
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
-const state = createState();
-const renderer = createRenderer(canvas);
+const rng = createRandom(seed);
+const renderer = createRenderer(canvas, rng);
+const audio = createAudio();
 
-function fitCanvas() {
-  const scale = Math.min(window.innerWidth / VIEW.width, window.innerHeight / VIEW.height);
-  canvas.style.width = `${Math.floor(VIEW.width * scale)}px`;
-  canvas.style.height = `${Math.floor(VIEW.height * scale)}px`;
-}
-window.addEventListener('resize', fitCanvas);
-fitCanvas();
+let state = freshState();
 
-function announce(message) {
-  status.textContent = message;
-}
-
-// The debug handle the headless playthrough drives: the whole game state,
-// clicks through the real pointer path, and synchronous stepping.
-window.__game = {
-  state,
-  clickAt(x, y) {
-    return clickAt(state, x, y);
-  },
-  select(index) {
-    return clickInventory(state, index);
-  },
-  step(seconds) {
-    const steps = Math.ceil(seconds / STEP);
-    for (let i = 0; i < steps; i += 1) stepGame(state, STEP);
-  },
-  settle(maxSeconds = 40) {
-    let steps = 0;
-    const max = Math.ceil(maxSeconds / STEP);
-    while (steps < max) {
-      stepGame(state, STEP);
-      steps += 1;
-      if (!state.player.walking && !state.pending) break;
+/** One fixed step of the night: walk, dry the matches, count the time. */
+function step(dt) {
+  state.steps += 1;
+  stepWalk(state, dt);
+  const f = state.flags;
+  if (f.matchesDrying > 0) {
+    f.matchesDrying -= dt;
+    if (f.matchesDrying <= 0) {
+      f.matchesDrying = 0;
+      f.matchesDry = true;
+      spend(state, 'dampMatches');
+      take(state, 'dryMatches');
+      say(state, LINES.stoveDryDone);
     }
+  }
+}
+
+/** The night's own API: what the shots drive, what a test clicks, what a player plays. */
+const api = {
+  get state() {
+    return state;
   },
+  /** Play one click at logical coordinates, through the same path as the mouse. */
+  click(x, y) {
+    handleClick(state, x, y);
+  },
+  /** Advance the night `n` fixed steps. */
+  step(n) {
+    for (let i = 0; i < n; i += 1) step(STEP);
+  },
+  /** The inventory strip's boxes, for holding an item by its place. */
+  inventoryBoxes() {
+    return inventoryBoxes(state);
+  },
+  /** Start the night over from dusk. */
+  reset() {
+    state = freshState();
+  },
+  /** A small serialisable summary: scene, satchel, flags, and what is open. */
   snapshot() {
+    const f = state.flags;
     return {
       scene: state.scene,
-      x: Math.round(state.player.x),
-      y: Math.round(state.player.y),
-      walking: state.player.walking,
-      inventory: [...state.inventory],
-      selected: state.selected,
-      flags: { ...state.flags },
-      fuse: { thrown: [...state.fuse.thrown], blown: state.fuse.blown },
-      prisms: [...state.prisms],
-      dialogue: state.dialogue ? { ...state.dialogue } : null,
+      x: Math.round(state.wren.x),
+      walking: state.wren.walking,
+      inv: [...state.inv],
+      held: state.held,
+      dialogue: state.dialogue ? state.dialogue.who + ': ' + state.dialogue.text.slice(0, 60) : null,
       panel: state.panel,
-      won: state.won,
+      won: f.won,
+      lampLit: f.lampLit,
+      powerOn: f.powerOn,
+      prisms: [...f.prisms],
+      prismsAligned: f.prismsAligned,
+      matchesDry: f.matchesDry,
+      steps: state.steps,
       clicks: state.clicks,
-      actions: state.actions,
-      log: state.log.map((e) => e.message),
     };
   },
 };
 
 function runShot(name) {
-  const screen = stageShot(name, state);
+  stageShot(name, api);
   let painted = 0;
   function paint() {
-    renderer.draw(state, screen);
+    renderer.draw(state);
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
     else window.__shotReady = true;
@@ -95,64 +107,70 @@ function runShot(name) {
 }
 
 function runGame() {
-  let screen = 'title';
+  const input = createInput(canvas, state);
   let accumulator = 0;
   let last = performance.now();
 
-  createInput(canvas, state, {
-    onAction(result) {
-      // A click that only dismissed the win line does not restart; the
-      // next click, once the line is gone, starts a new night.
-      if (state.won && result !== 'dialogue') {
-        restart(state);
-        announce('Playing. Talk to Tobin on the jetty.');
-      }
-    },
-    onMute(muted) {
-      announce(muted ? 'Sound off.' : 'Sound on.');
-    },
-    onConfirm() {
-      if (screen === 'title') startGame();
-    },
-    isPlaying() {
-      return screen === 'play';
-    },
-  });
-
-  function startGame() {
-    screen = 'play';
-    announce('Playing. Talk to Tobin on the jetty.');
+  // Screen readers (and anyone watching the page's text) hear the screen changes.
+  function announce(message) {
+    status.textContent = message;
   }
 
   function frame(now) {
     requestAnimationFrame(frame);
     accumulator += Math.min((now - last) / 1000, MAX_FRAME);
     last = now;
-    if (screen === 'play') {
-      while (accumulator >= STEP) {
-        stepGame(state, STEP);
-        accumulator -= STEP;
-      }
-    } else {
-      // The title screen's sea keeps moving behind the card.
-      accumulator = 0;
-      state.time += 1 / 60;
+
+    const keys = input.takeKeys();
+    if (keys.mute) {
+      state.muted = !state.muted;
+      announce(state.muted ? 'Sound off.' : 'Sound on.');
     }
-    renderer.draw(state, screen);
+    if (keys.escape && state.panel) {
+      state.panel = null;
+    }
+    if (keys.confirm && state.dialogue) {
+      state.dialogue = null;
+    }
+    if (keys.confirm && state.flags.won) {
+      state = freshState();
+      announce('A new night. The lamp is dark, and the Meridian is coming.');
+    }
+
+    // A click on the win screen's button starts a new night; anywhere else, nothing.
+    for (const at of input.takeClicks()) {
+      if (state.flags.won) {
+        const b = winButtonBox();
+        if (at.x >= b.x && at.x <= b.x + b.w && at.y >= b.y && at.y <= b.y + b.h) {
+          state = freshState();
+          announce('A new night. The lamp is dark, and the Meridian is coming.');
+        }
+        continue;
+      }
+      const before = state.dialogue;
+      handleClick(state, at.x, at.y);
+      if (!state.muted) {
+        if (state.dialogue && !before) audio.talk();
+        else audio.click();
+      }
+      if (state.flags.won && !state.muted) audio.win();
+    }
+
+    while (accumulator >= STEP) {
+      step(STEP);
+      accumulator -= STEP;
+    }
+    renderer.draw(state);
   }
 
-  // A click on the title screen starts the game. (The win overlay restarts
-  // through the input hook above, so its dismissing click never restarts.)
-  canvas.addEventListener('pointerdown', (event) => {
-    unlockAudio();
-    if (screen === 'title') {
-      startGame();
-    }
-  });
-
-  announce('The Last Light of Gull Rock. Click to begin.');
+  // Leaving the tab pauses nothing — the night is turnless — but a hidden tab's long stall
+  // is dropped by MAX_FRAME, so Wren never walks while no one watches.
+  announce('The Last Light of Gull Rock. Click anywhere to walk. Click a thing to use it.');
   requestAnimationFrame(frame);
 }
+
+// The test and screenshot handle: the night, its clicks, and its summary.
+window.__game = api;
 
 if (shot) runShot(shot);
 else runGame();
